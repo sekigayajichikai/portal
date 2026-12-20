@@ -191,7 +191,7 @@ export const WeeklyDigest: React.FC = () => {
   const topicPage = (t: PublicEventCard) => pages[t.id] ?? heroPageOf(t.hero_crop);
   /**
    * 一押しごとの画像の元（予定ID → pdf / photo / newsletter_pdf。null は自動）。初期値は予定カードの hero_source。
-   * 「詳しく見る」のリンク先とは別。「切り抜きを保存」で切り出しと一緒に予定カードへ保存する
+   * 「詳しく見る」のリンク先とは別。切り出しと一緒に予定カードへ自動で保存する（2026-12-20 まではボタン）
    */
   const [imageKinds, setImageKinds] = useState<Record<string, ImageKind | null>>({});
   const [savingCrop, setSavingCrop] = useState<string | null>(null);
@@ -199,7 +199,7 @@ export const WeeklyDigest: React.FC = () => {
   const [locating, setLocating] = useState<string | null>(null);
   /**
    * AI（Gemini・無料枠）に紙面の画像と題名を渡し、その記事の範囲を探して切り抜きの初期位置にする。
-   * 結果は提案なので保存はしない（人がプレビューで直してから「切り抜きを保存」）
+   * 結果はそのまま自動で保存される。ずれていれば人がプレビューで直す（直した分も自動で保存）
    */
   const locateOnPage = async (topic: PublicEventCard) => {
     const flyer = flyers[topic.id];
@@ -218,7 +218,7 @@ export const WeeklyDigest: React.FC = () => {
         return;
       }
       setCrops((prev) => ({ ...prev, [topic.id]: cropFromBox(flyer.width, flyer.height, box) }));
-      said(`crop-${topic.id}`, '✓ 記事の場所に合わせました。確かめてから保存してください。');
+      said(`crop-${topic.id}`, '✓ 記事の場所に合わせて保存しました。ずれていたら、枠を動かして直してください。');
     } catch (e) {
       console.error('記事の場所の探索エラー:', e);
       const msg = e instanceof Error ? e.message : String(e);
@@ -623,9 +623,12 @@ export const WeeklyDigest: React.FC = () => {
     // cards: 編集ダイアログで保存したあと（下書きを消して読み直したとき）も、新しい値で埋め直す
   }, [topicKey, cards]);
 
-  /** 一押しの紹介文を予定カードに保存し、カードに反映する */
-  const saveDescription = async (topic: PublicEventCard) => {
-    const description = (descDrafts[topic.id] ?? '').trim() || null;
+  /**
+   * 一押しの紹介文を予定カードに保存し、カードに反映する。
+   * 2026-12-20 から自動保存（下の autosave）が呼ぶ。保存ボタンの押し忘れで「予定を編集」を閉じたときに消えていたため
+   */
+  const saveDescription = async (topic: PublicEventCard, text: string) => {
+    const description = text.trim() || null;
     setSavingDesc(topic.id);
     try {
       const saved = await updateEventCard(topic.id, { description });
@@ -636,17 +639,16 @@ export const WeeklyDigest: React.FC = () => {
         return;
       }
       setCards((prev) => prev.map((c) => (c.id === topic.id ? { ...c, description } : c)));
-      said(`desc-${topic.id}`, '✓ 保存しました');
     } catch (e) {
       console.error('紹介文の保存エラー:', e);
-      said(`desc-${topic.id}`, '紹介文を保存できませんでした。通信を確かめて、もう一度お試しください。');
+      said(`desc-${topic.id}`, '紹介文を保存できませんでした。通信を確かめてください。直すともう一度保存します。');
     } finally {
       setSavingDesc(null);
     }
   };
 
   /**
-   * 一押しの紹介文を AI（Gemini・無料枠）で作って下書き欄に入れる。保存はしない（人が読んで直してから「紹介文を保存」）。
+   * 一押しの紹介文を AI（Gemini・無料枠）で作って下書き欄に入れる。欄に入った文は自動で保存されるので、人が読んで直す。
    * 手がかりは チラシPDF（あれば添付）＞ リンク記事の本文。号PDFの代用は使わない（号全体を読ませると的外れになる）
    */
   const generateDescription = async (topic: PublicEventCard) => {
@@ -681,7 +683,7 @@ export const WeeklyDigest: React.FC = () => {
         pdfBase64,
       });
       setDescDrafts((prev) => ({ ...prev, [topic.id]: description }));
-      said(`desc-${topic.id}`, '✓ 紹介文を作りました。読んで直してから保存してください。');
+      said(`desc-${topic.id}`, '✓ 紹介文を作って保存しました。読んで、合わないところは直してください。');
     } catch (e) {
       console.error('紹介文の生成エラー:', e);
       const msg = e instanceof Error ? e.message : String(e);
@@ -691,7 +693,10 @@ export const WeeklyDigest: React.FC = () => {
     }
   };
 
-  /** 画像の切り出し（位置と拡大）と画像の元を予定カードに保存する（次回以降も同じ） */
+  /**
+   * 画像の切り出し（位置と拡大）と画像の元を予定カードに保存する（次回以降も同じ）。
+   * 2026-12-20 から自動保存（下の autosave）が呼ぶ
+   */
   const saveCrop = async (topic: PublicEventCard) => {
     // 枠の形が未指定なら、いま表示している既定（元画像の向きで決めたもの）を確定して保存する
     const flyer = flyers[topic.id];
@@ -699,6 +704,8 @@ export const WeeklyDigest: React.FC = () => {
     // ページは PDF のときだけ意味がある（記事の写真なら 1 ＝入れない）
     const crop = withPage(base, topicImageSource(topic, imageKinds[topic.id])?.kind === 'pdf' ? topicPage(topic) : 1);
     const heroSource = imageKinds[topic.id] ?? null;
+    // 画面の値も保存した形（枠の形を確定したもの）に揃える。揃えないと「保存値と違う」と見て保存を繰り返す
+    setCrops((prev) => ({ ...prev, [topic.id]: normalizeCrop(base) }));
     setSavingCrop(topic.id);
     try {
       const saved = await updateEventCard(topic.id, { hero_crop: crop, hero_crop_y: crop.y, hero_source: heroSource });
@@ -715,10 +722,9 @@ export const WeeklyDigest: React.FC = () => {
         return;
       }
       setCards((prev) => prev.map((c) => (c.id === topic.id ? { ...c, hero_crop: crop, hero_crop_y: crop.y, hero_source: heroSource } : c)));
-      said(`crop-${topic.id}`, '✓ 保存しました');
     } catch (e) {
       console.error(e);
-      said(`crop-${topic.id}`, '切り抜きを保存できませんでした。通信を確かめて、もう一度お試しください。');
+      said(`crop-${topic.id}`, '切り抜きを保存できませんでした。通信を確かめてください。動かすともう一度保存します。');
     } finally {
       setSavingCrop(null);
     }
@@ -743,7 +749,7 @@ export const WeeklyDigest: React.FC = () => {
   };
   /**
    * 画像の元を切り替える。切り出し位置は元の画像に合わせたものなので既定（中央・等倍・形は自動）に戻し、画像を読み直す。
-   * 「切り抜きを保存」を押すまで予定カードには保存されない
+   * 予定カードへは自動保存（1.5 秒後）で入る
    */
   const changeImageKind = (topic: PublicEventCard, kind: ImageKind) => {
     if (topicImageKind(topic, imageKinds[topic.id]) === kind) return;
@@ -752,12 +758,69 @@ export const WeeklyDigest: React.FC = () => {
     setPages((prev) => ({ ...prev, [topic.id]: 1 }));
     retryFlyer(topic.id);
   };
-  /** PDF のページを切り替える。切り抜きは前のページに合わせたものなので既定に戻し、画像を読み直す（保存は「切り抜きを保存」） */
+  /** PDF のページを切り替える。切り抜きは前のページに合わせたものなので既定に戻し、画像を読み直す（保存は自動） */
   const changePage = (topic: PublicEventCard, page: number) => {
     if (topicPage(topic) === page) return;
     setPages((prev) => ({ ...prev, [topic.id]: page }));
     setCrops((prev) => ({ ...prev, [topic.id]: normalizeCrop(undefined) }));
     retryFlyer(topic.id);
+  };
+
+  // ---- 紹介文・切り抜き・画像の元の自動保存（2026-12-20） ----
+  // 以前は「紹介文を保存」「切り抜きを保存」を押すまで予定カードに残らず、押し忘れたまま「予定を編集」で保存すると
+  // 画面が保存済みの値に戻って、古い版がそのまま送られた。下書き（リンク先など）と同じく 1.5 秒後に自動で保存する。
+
+  /** 紹介文が保存値と違うか */
+  const descDirtyOf = (t: PublicEventCard) => t.id in descDrafts && (descDrafts[t.id] ?? '').trim() !== (t.description ?? '').trim();
+  /** 画像の元・ページ・切り抜きが保存値と違うか。自動（null）と「自動で選ばれる元を明示的に選んだ」は同じ扱い */
+  const cropDirtyOf = (t: PublicEventCard) => {
+    if (!(t.id in crops)) return false;
+    const imageKindDirty = topicImageKind(t) !== topicImageKind(t, imageKinds[t.id]);
+    const pageDirty = topicImageSource(t, imageKinds[t.id])?.kind === 'pdf' && topicPage(t) !== heroPageOf(t.hero_crop);
+    const saved = normalizeCrop(t.hero_crop, t.hero_crop_y);
+    const cur = normalizeCrop(crops[t.id]);
+    return imageKindDirty || pageDirty || cur.x !== saved.x || cur.y !== saved.y || cur.scale !== saved.scale || (cur.aspect ?? null) !== (saved.aspect ?? null);
+  };
+  /** 最後に保存しようとした内容（予定ID → 中身）。失敗したときに同じ内容で保存を繰り返さないため */
+  const attemptedRef = useRef<Record<string, string>>({});
+  const descSig = (t: PublicEventCard) => `desc:${(descDrafts[t.id] ?? '').trim()}`;
+  const cropSig = (t: PublicEventCard) => `crop:${JSON.stringify([crops[t.id] ?? null, imageKinds[t.id] ?? null, topicPage(t)])}`;
+
+  /** その予定の未保存の紹介文・切り抜きをいま保存する（自動保存のタイマーと「予定を編集」を開く前に使う） */
+  const flushTopic = async (t: PublicEventCard) => {
+    const jobs: Promise<unknown>[] = [];
+    if (descDirtyOf(t) && savingDesc !== t.id) {
+      attemptedRef.current[`d-${t.id}`] = descSig(t);
+      jobs.push(saveDescription(t, descDrafts[t.id] ?? ''));
+    }
+    // 画像を読み込み中は枠の形が決まらないので待つ（読み終わると state が変わって、もう一度ここに来る）
+    if (cropDirtyOf(t) && savingCrop !== t.id && flyerStates[t.id] !== 'loading') {
+      attemptedRef.current[`c-${t.id}`] = cropSig(t);
+      jobs.push(saveCrop(t));
+    }
+    await Promise.all(jobs);
+  };
+
+  useEffect(() => {
+    if (loading) return;
+    // 保存が要る予定（未保存で、前回失敗した内容と同じではないもの）
+    const pending = digest.topics.filter(
+      (t) =>
+        (descDirtyOf(t) && attemptedRef.current[`d-${t.id}`] !== descSig(t)) ||
+        (cropDirtyOf(t) && attemptedRef.current[`c-${t.id}`] !== cropSig(t) && flyerStates[t.id] !== 'loading')
+    );
+    if (pending.length === 0) return;
+    const timer = setTimeout(() => {
+      for (const t of pending) flushTopic(t);
+    }, 1500);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [descDrafts, crops, imageKinds, pages, cards, flyerStates, loading, topicKey]);
+
+  /** 「予定を編集」を開く。先に未保存の紹介文・切り抜きを保存する（閉じたときに読み直して消えないように） */
+  const openCardEditor = async (t: PublicEventCard) => {
+    await flushTopic(t);
+    setEditingCardId(t.id);
   };
 
   // 一押しごとのカード画像の元（チラシPDFの1ページ目、または記事の写真）を canvas に。まだ読んでいない予定だけ。
@@ -1072,10 +1135,14 @@ export const WeeklyDigest: React.FC = () => {
           onClose={() => setEditingCardId(null)}
           onChanged={() => {
             // 紹介文・切り出しの下書きはカードの新しい値で作り直す（古い下書きが残らないように）
-            // 由来PDF・記事を変えたかもしれないので、カード画像も読み直す
+            // 由来PDF・記事を変えたかもしれないので、カード画像も読み直す。
+            // 未保存の分は開く前に保存してある（openCardEditor）ので、ここで捨てても消えない
             const id = editingCardId;
             setDescDrafts(({ [id]: _d, ...rest }) => rest);
             setCrops(({ [id]: _c, ...rest }) => rest);
+            setPages(({ [id]: _p, ...rest }) => rest);
+            delete attemptedRef.current[`d-${id}`];
+            delete attemptedRef.current[`c-${id}`];
             setImageKinds((prev) => {
               const n = { ...prev };
               delete n[id];
@@ -1383,27 +1450,27 @@ export const WeeklyDigest: React.FC = () => {
       {!loading &&
         digest.topics.map((t, i) => {
           const draft = descDrafts[t.id] ?? '';
-          const dirty = draft.trim() !== (t.description ?? '').trim();
           const kinds = availableLinkKinds(t);
-          const currentKind = topicLink(t, linkKinds[t.id])?.kind ?? null;
+          // 下書きに残っているリンク先の指定。いまは選べない（記事の紐づけ待ち・号が未公開）ときは、
+          // 代わりに送られる先に印を付けず「選んである」ことと「今はどこに飛ぶか」を書く（画面と中身がずれて見えないように。2026-12-20）
+          const storedKind = linkKinds[t.id];
+          const storedWaiting = !!storedKind && !kinds.includes(storedKind);
+          const fallbackLink = topicLink(t);
+          const currentKind = storedWaiting ? null : topicLink(t, storedKind)?.kind ?? null;
           const flyer = flyers[t.id];
           const imgSrc = topicImageSource(t, imageKinds[t.id]);
           const imageKindOptions = availableImageKinds(t);
           const currentImageKind = topicImageKind(t, imageKinds[t.id]);
-          // 元の選択が変わった（保存値と違う）か。自動（null）と「自動で選ばれる元を明示的に選んだ」は同じ扱い
-          const imageKindDirty = topicImageKind(t) !== currentImageKind;
-          const savedCrop = normalizeCrop(t.hero_crop, t.hero_crop_y);
           const curCrop = normalizeCrop(crops[t.id]);
           const page = imgSrc?.kind === 'pdf' ? topicPage(t) : 1;
-          const pageDirty = imgSrc?.kind === 'pdf' && page !== heroPageOf(t.hero_crop);
-          const cropDirty =
-            imageKindDirty || pageDirty || curCrop.x !== savedCrop.x || curCrop.y !== savedCrop.y || curCrop.scale !== savedCrop.scale || (curCrop.aspect ?? null) !== (savedCrop.aspect ?? null);
+          const descState = savingDesc === t.id ? '保存中…' : descDirtyOf(t) ? '未保存' : '✓ 保存済み';
+          const cropState = savingCrop === t.id ? '保存中…' : cropDirtyOf(t) ? '未保存' : '✓ 保存済み';
           return (
             <Panel
               key={t.id}
               title={`一押し${digest.topics.length > 1 ? `${i + 1}` : ''}「${t.title}」`}
               actions={
-                <Button variant="text" icon={<Pencil size={16} aria-hidden />} onClick={() => setEditingCardId(t.id)}>
+                <Button variant="text" icon={<Pencil size={16} aria-hidden />} onClick={() => openCardEditor(t)}>
                   予定を編集
                 </Button>
               }
@@ -1423,7 +1490,7 @@ export const WeeklyDigest: React.FC = () => {
                     </label>
                     {!t.description && <Badge tone="yellow">未入力</Badge>}
                   </div>
-                  <p className="mt-1 text-sm text-slate-600">1〜2文。保存すると予定にも残り、次回以降も使われます。</p>
+                  <p className="mt-1 text-sm text-slate-600">1〜2文。直すと自動で予定に保存され、次回以降も使われます。</p>
                   <textarea
                     id={`desc-${t.id}`}
                     value={draft}
@@ -1431,20 +1498,10 @@ export const WeeklyDigest: React.FC = () => {
                     rows={2}
                     className={`${textareaClass} mt-1 resize-none`}
                   />
-                  <p className="mt-1 text-sm text-slate-600">{draft.length} 文字</p>
+                  <p className="mt-1 text-sm text-slate-600">
+                    {draft.length} 文字・{descState}
+                  </p>
                   <div className="mt-2 flex flex-wrap items-center gap-2">
-                    <Button
-                      variant="secondary"
-                      icon={<Check size={16} aria-hidden />}
-                      busy={savingDesc === t.id}
-                      busyLabel="保存中…"
-                      onClick={() => {
-                        if (!dirty) return said(`desc-${t.id}`, '紹介文を直してから保存してください。');
-                        saveDescription(t);
-                      }}
-                    >
-                      紹介文を保存
-                    </Button>
                     {hasGeminiEventAccess() && (
                       <Button
                         variant="text"
@@ -1472,7 +1529,12 @@ export const WeeklyDigest: React.FC = () => {
                       {LINK_KINDS.map((k) => {
                         const available = kinds.includes(k);
                         const on = currentKind === k;
-                        const reason = available ? '' : k === 'pdf' ? 'この予定にはありません' : t.linked_article_id ? '号が未公開のため選べません' : 'この予定にはありません';
+                        const why = k === 'pdf' ? 'この予定にはありません' : t.linked_article_id ? '号が未公開のため選べません' : 'この予定にはありません';
+                        const reason = available
+                          ? ''
+                          : storedWaiting && storedKind === k
+                            ? `選んであります。${k === 'article' && t.linked_article_id ? '号が公開される' : `${LINK_KIND_LABEL[k]}が紐づく`}までは、${fallbackLink ? `${fallbackLink.label}に飛びます` : '「詳しく見る」は付きません'}`
+                            : why;
                         return (
                           <label key={k} className={`flex min-h-11 flex-wrap items-center gap-2 ${available ? 'cursor-pointer text-slate-800' : 'cursor-not-allowed text-slate-500'}`}>
                             <input
@@ -1557,17 +1619,7 @@ export const WeeklyDigest: React.FC = () => {
                         <div>
                           <CropEditor source={flyer} value={curCrop} onChange={(c) => setCrops((prev) => ({ ...prev, [t.id]: c }))} />
                           <div className="mt-2 flex flex-wrap items-center gap-2">
-                            <Button
-                              variant="secondary"
-                              busy={savingCrop === t.id}
-                              busyLabel="保存中…"
-                              onClick={() => {
-                                if (!cropDirty) return said(`crop-${t.id}`, '切り抜きを動かしてから保存してください。');
-                                saveCrop(t);
-                              }}
-                            >
-                              {imageKindDirty ? '画像と切り抜きを保存' : '切り抜きを保存'}
-                            </Button>
+                            <span className="text-sm text-slate-600">画像と切り抜き: {cropState}</span>
                             {hasGeminiEventAccess() && (
                               <Button
                                 variant="text"
