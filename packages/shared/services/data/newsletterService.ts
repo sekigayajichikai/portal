@@ -284,6 +284,28 @@ export async function getArticleById(articleId: string): Promise<Article | null>
 }
 
 /**
+ * 公開前の号（下書き）の記事を、記事の ID（36文字の全体）で1件読む。確認用（2026-12-27）
+ *
+ * 「回覧板のお知らせ」を公開前にテストで送ったとき、カードの「記事を読む」の先を開けるようにするため。
+ * 公開前の号の記事は、ログインしていない人には読めない決まり（RLS）なので、DB の関数
+ * get_draft_article_by_id（sql/migrations/2026-12-27-draft-article-by-id.sql）を通す。
+ * 関数は、ID の全体が合ったときだけ、その1件を返す（短い形の8文字では読めない）。
+ * 関数がまだ無い（SQL が未適用）・見つからないときは null
+ */
+export async function getDraftArticleById(articleId: string): Promise<Article | null> {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(articleId)) return null;
+  const supabase = getSupabaseClient();
+  if (!supabase) return null;
+  const { data, error } = await supabase.rpc('get_draft_article_by_id', { p_id: articleId });
+  if (error) {
+    console.warn('公開前の記事を読めませんでした（SQL が未適用かもしれません）:', error.message);
+    return null;
+  }
+  const row = Array.isArray(data) ? data[0] : data;
+  return (row as Article) ?? null;
+}
+
+/**
  * 既存のNewsletterに新しい記事を追加
  *
  * 既に保存されているNewsletterに対して、追加のPDFから抽出した記事を追加します。

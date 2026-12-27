@@ -11,7 +11,7 @@
  */
 
 import React, { useEffect, useState } from 'react';
-import { getPublishedEventCardById, getArticleById, type PublicEventCard, type Article } from '@cc-saas/shared';
+import { getPublishedEventCardById, getArticleById, getDraftArticleById, type PublicEventCard, type Article } from '@cc-saas/shared';
 import { Loader2, Calendar, Clock, MapPin, Users, FileText, ChevronLeft } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -81,15 +81,26 @@ const ArticleBody: React.FC<{ article: Article }> = ({ article }) => {
  */
 export const ArticleView: React.FC<{ id: string }> = ({ id }) => {
   const [article, setArticle] = useState<Article | null | undefined>(undefined);
+  /** 公開前の号の記事を、確認用として出しているか（「回覧板のお知らせ」を公開前にテストで送ったときのリンク先） */
+  const [isDraft, setIsDraft] = useState(false);
 
   useEffect(() => {
     (async () => {
+      const visible = (a: Article | null) => (a && (a.visibility === 'public' || a.visibility === 'members-only') ? a : null);
+      let found: Article | null = null;
       try {
-        const a = await getArticleById(id);
-        setArticle(a && (a.visibility === 'public' || a.visibility === 'members-only') ? a : null);
+        found = visible(await getArticleById(id));
       } catch {
-        setArticle(null);
+        found = null;
       }
+      // 公開中の記事に無ければ、公開前の号の記事として読む（ID の全体が要る。短い形 /a/<8文字> では読めない）
+      let draft = false;
+      if (!found) {
+        found = visible(await getDraftArticleById(id).catch(() => null));
+        draft = !!found;
+      }
+      setIsDraft(draft);
+      setArticle(found);
     })();
   }, [id]);
 
@@ -113,6 +124,7 @@ export const ArticleView: React.FC<{ id: string }> = ({ id }) => {
   }
   return (
     <div className="max-w-xl mx-auto px-4 pb-16">
+      {isDraft && <div className="-mx-4 bg-amber-100 text-amber-800 text-sm text-center py-2 px-4 font-medium">確認用ページ — この記事はまだ公開されていません</div>}
       <div className="py-3">
         <a href="/" className="inline-flex items-center gap-1 text-sm text-slate-500 hover:text-slate-800">
           <ChevronLeft size={16} /> 回覧板トップ
