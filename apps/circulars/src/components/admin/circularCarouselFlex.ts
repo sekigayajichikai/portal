@@ -152,13 +152,21 @@ export function defaultIntroText(issueTitle: string): string {
   return ['【関ヶ谷自治会 回覧板】', `${issueTitle}を公開しました。`].join('\n');
 }
 
-/** 記事1件のカード */
-function articleBubble(a: Article, noteOverride?: string): Record<string, unknown> {
+/** 記事のカードのボタンの言葉（リンク先が記事のとき／PDF のとき） */
+export const ARTICLE_BUTTON_LABEL = '記事を読む';
+export const PDF_BUTTON_LABEL = 'チラシを見る';
+
+/**
+ * 記事1件のカード。pdfUrl を渡すと、絵とボタンのリンク先を記事のページではなくその PDF にする
+ * （2026-12-27。一行だけの記事は、開いてもカード以上のことが分からないので、元の PDF を見せたいとき）
+ */
+function articleBubble(a: Article, noteOverride?: string, pdfUrl?: string): Record<string, unknown> {
+  const link = pdfUrl ? pdfLinkUrl(pdfUrl) : articleUrl(a);
   const img = articleImageUrl(a);
   const text = boxTextFor(a);
   const note = (noteOverride ?? cardNoteFor(a)).trim();
   const hero = img
-    ? { type: 'image', url: img, size: 'full', aspectRatio: '20:13', aspectMode: 'cover', action: { type: 'uri', uri: articleUrl(a) } }
+    ? { type: 'image', url: img, size: 'full', aspectRatio: '20:13', aspectMode: 'cover', action: { type: 'uri', uri: link } }
     : {
         type: 'box',
         layout: 'vertical',
@@ -168,7 +176,7 @@ function articleBubble(a: Article, noteOverride?: string): Record<string, unknow
         alignItems: 'center',
         paddingAll: 'lg',
         spacing: 'sm',
-        action: { type: 'uri', uri: articleUrl(a) },
+        action: { type: 'uri', uri: link },
         contents: [
           { type: 'text', text: boxIconFor(a), size: '3xl', align: 'center' },
           { type: 'text', text, color: '#ffffff', weight: 'bold', size: boxTextSize(text).flex, wrap: true, maxLines: 3, align: 'center' },
@@ -194,7 +202,7 @@ function articleBubble(a: Article, noteOverride?: string): Record<string, unknow
     footer: {
       type: 'box',
       layout: 'vertical',
-      contents: [{ type: 'button', style: 'primary', color: '#1f8f8f', height: 'sm', action: { type: 'uri', label: '記事を読む', uri: articleUrl(a) } }],
+      contents: [{ type: 'button', style: 'primary', color: '#1f8f8f', height: 'sm', action: { type: 'uri', label: pdfUrl ? PDF_BUTTON_LABEL : ARTICLE_BUTTON_LABEL, uri: link } }],
     },
   };
 }
@@ -276,7 +284,7 @@ function pdfBubble(p: IssuePdf, noteOverride?: string): Record<string, unknown> 
     footer: {
       type: 'box',
       layout: 'vertical',
-      contents: [{ type: 'button', style: 'primary', color: '#1f8f8f', height: 'sm', action: { type: 'uri', label: 'チラシを見る', uri: pdfLinkUrl(p.url) } }],
+      contents: [{ type: 'button', style: 'primary', color: '#1f8f8f', height: 'sm', action: { type: 'uri', label: PDF_BUTTON_LABEL, uri: pdfLinkUrl(p.url) } }],
     },
   };
 }
@@ -339,16 +347,17 @@ function allBubble(issueTitle: string, issueLink: string): Record<string, unknow
 /**
  * items は並べ終えたカード（carouselItems → orderItems）。notes はカードごとの一言の書き直し（無ければ既定）。
  * 文の並び（2026-12-01）: 最初の文 → 号のページの URL → カードへの一言 → 「（カードは横にめくれます）」
- * カードが無いときは、最初の文と URL だけ
+ * カードが無いときは、最初の文と URL だけ。
+ * links は記事のカードのリンク先の付け替え（カードの名前 → PDF の URL。無ければ記事のページ）
  */
-export function buildCircularMessages(issueTitle: string, issueLink: string, intro: string, lead: string, items: CarouselItem[], notes: Record<string, string> = {}): LineMessage[] {
+export function buildCircularMessages(issueTitle: string, issueLink: string, intro: string, lead: string, items: CarouselItem[], notes: Record<string, string> = {}, links: Record<string, string> = {}): LineMessage[] {
   const tail = items.length > 0 ? [lead.trim(), SWIPE_NOTE].filter(Boolean) : [];
   const msgs: LineMessage[] = [{ type: 'text', text: [intro.trim(), issueLink, ...tail].join('\n') }];
   if (items.length > 0) {
     msgs.push({
       type: 'flex',
       altText: `${issueTitle}の回覧板を公開しました`,
-      contents: { type: 'carousel', contents: [...items.map((it) => (it.kind === 'article' ? articleBubble(it.article, notes[itemKey(it)]) : pdfBubble(it.pdf, notes[itemKey(it)]))), allBubble(issueTitle, issueLink)] },
+      contents: { type: 'carousel', contents: [...items.map((it) => (it.kind === 'article' ? articleBubble(it.article, notes[itemKey(it)], links[itemKey(it)]) : pdfBubble(it.pdf, notes[itemKey(it)]))), allBubble(issueTitle, issueLink)] },
     });
   }
   return msgs;
