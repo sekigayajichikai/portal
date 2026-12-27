@@ -201,7 +201,7 @@ export const CircularCarousel: React.FC = () => {
   const issueLink = useMemo(() => (issue ? issueUrl(issue, issues) : siteUrl()), [issue, issues]);
   /** 実際に使うリンク先の付け替え（いまの号に無い PDF を指しているものは捨てて、記事のページに戻す） */
   const pdfLinks = useMemo(() => Object.fromEntries(Object.entries(links).filter(([, u]) => pdfs.some((p) => p.url === u))), [links, pdfs]);
-  const messages = useMemo(() => (issue ? buildCircularMessages(issue.title, issueLink, intro, lead, items, notes, pdfLinks) : []), [issue, issueLink, intro, lead, items, notes, pdfLinks]);
+  const messages = useMemo(() => (issue ? buildCircularMessages(issue.title, issueLink, intro, lead, items, notes, pdfLinks, issue.status !== 'published') : []), [issue, issueLink, intro, lead, items, notes, pdfLinks]);
   /** 一覧は、載る記事を先に（載る順）、そのあとに載らない記事 */
   const listed = useMemo(() => [...picked, ...articles.filter((a) => !pickedIds.has(a.id))], [picked, articles, pickedIds]);
 
@@ -345,7 +345,7 @@ export const CircularCarousel: React.FC = () => {
             )}
             {issue && issue.status !== 'published' && (
               <span className="mt-1 block font-bold text-amber-700">
-                この号はまだ公開していません。見本は確かめられますが、テストで送っても、カードのリンク先（記事のページ）は開けません。リンク先を PDF にしたカードは開けます。
+                この号はまだ公開していません。テストで送ったカードの「記事を読む」と PDF は、公開前でも開けます（記事は確認用のページ。リンクを知っている人だけが見られます）。号のページ（文の URL と「回覧板を全部見る」）は、公開するまで開けません。
               </span>
             )}
           </label>
