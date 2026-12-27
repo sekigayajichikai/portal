@@ -45,6 +45,7 @@ import {
   orderItems,
   issuePdfs,
   type IssuePdf,
+  type CarouselItem,
   articleImageUrl,
   boxColorFor,
   boxIconFor,
@@ -56,6 +57,8 @@ import {
   issueUrl,
   isPublicArticle,
   pickCarouselArticles,
+  ARTICLE_BUTTON_LABEL,
+  PDF_BUTTON_LABEL,
 } from './circularCarouselFlex';
 
 const PRIORITY_LABEL: Record<string, string> = { high: '高', medium: '中', low: '低' };
@@ -131,24 +134,34 @@ export const CircularCarousel: React.FC = () => {
   /** 手で付け替えた順番（カードの名前の並び。空なら自動の順）と、カードごとの一言の書き直し */
   const [order, setOrder] = useState<string[]>([]);
   const [notes, setNotes] = useState<Record<string, string>>({});
+  /** 記事のカードのリンク先の付け替え（カードの名前 → 号の PDF の URL。無ければ記事のページ） */
+  const [links, setLinks] = useState<Record<string, string>>({});
+  /** カードから外した記事（記事の ID。自動で選ばれた記事や☆の記事を、この号のお知らせには載せないとき） */
+  const [hidden, setHidden] = useState<string[]>([]);
   useEffect(() => {
     try {
       const saved = JSON.parse(localStorage.getItem(`circular-notice-extra:${issueId}`) ?? 'null');
       setExtraUrls(Array.isArray(saved?.urls) ? saved.urls : []);
       setOrder(Array.isArray(saved?.order) ? saved.order : []);
       setNotes(saved?.notes && typeof saved.notes === 'object' ? saved.notes : {});
+      setLinks(saved?.links && typeof saved.links === 'object' ? saved.links : {});
+      setHidden(Array.isArray(saved?.hidden) ? saved.hidden : []);
     } catch {
+      setHidden([]);
       setExtraUrls([]);
       setOrder([]);
       setNotes({});
+      setLinks({});
     }
   }, [issueId]);
-  /** 足した PDF・順番・一言を、号ごとにこのブラウザに覚える */
-  const persist = (next: { urls?: string[]; order?: string[]; notes?: Record<string, string> }) => {
-    const data = { urls: next.urls ?? extraUrls, order: next.order ?? order, notes: next.notes ?? notes };
+  /** 足した PDF・順番・一言・リンク先を、号ごとにこのブラウザに覚える */
+  const persist = (next: { urls?: string[]; order?: string[]; notes?: Record<string, string>; links?: Record<string, string>; hidden?: string[] }) => {
+    const data = { urls: next.urls ?? extraUrls, order: next.order ?? order, notes: next.notes ?? notes, links: next.links ?? links, hidden: next.hidden ?? hidden };
+    setHidden(data.hidden);
     setExtraUrls(data.urls);
     setOrder(data.order);
     setNotes(data.notes);
+    setLinks(data.links);
     try {
       localStorage.setItem(`circular-notice-extra:${issueId}`, JSON.stringify(data));
     } catch {
@@ -157,7 +170,9 @@ export const CircularCarousel: React.FC = () => {
   };
   /** 選んだ順のまま（いまの号に無い URL は捨てる） */
   const extras = useMemo(() => extraUrls.map((u) => pdfs.find((p) => p.url === u)).filter((p): p is IssuePdf => !!p), [extraUrls, pdfs]);
-  const items = useMemo(() => orderItems(carouselItems(picked, extras, extraPos), order), [picked, extras, extraPos, order]);
+  /** 実際に載せる記事（自動で選ばれた記事から、外した記事を除く。外したぶんを別の記事で埋めることはしない） */
+  const shown = useMemo(() => picked.filter((a) => !hidden.includes(a.id)), [picked, hidden]);
+  const items = useMemo(() => orderItems(carouselItems(shown, extras, extraPos), order), [shown, extras, extraPos, order]);
   /** カードを newIndex 番目（0始まり）へ動かす。動かしたら、いまの並び全体を「手で決めた順番」として覚える */
   const moveItem = (key: string, newIndex: number) => {
     const keys = items.map(itemKey);
@@ -176,9 +191,17 @@ export const CircularCarousel: React.FC = () => {
     persist({ urls, order: nextOrder });
   };
   const pickedIds = useMemo(() => new Set(picked.map((a) => a.id)), [picked]);
+  /** カードを外す（記事＝この号のお知らせに載せない。PDF＝足すのをやめる）。記事は、上の記事の一覧から戻せる */
+  const removeItem = (it: CarouselItem) => {
+    if (it.kind === 'pdf') return toggleExtra(it.pdf.url);
+    persist({ hidden: [...hidden.filter((id) => id !== it.article.id), it.article.id], order: order.filter((k) => k !== itemKey(it)) });
+  };
+  const restoreArticle = (id: string) => persist({ hidden: hidden.filter((x) => x !== id) });
   /** 号のページのリンク（短い形 /k/2026-12。同じ年月の号がほかにあるときは /?issue=<ID>） */
   const issueLink = useMemo(() => (issue ? issueUrl(issue, issues) : siteUrl()), [issue, issues]);
-  const messages = useMemo(() => (issue ? buildCircularMessages(issue.title, issueLink, intro, lead, items, notes) : []), [issue, issueLink, intro, lead, items, notes]);
+  /** 実際に使うリンク先の付け替え（いまの号に無い PDF を指しているものは捨てて、記事のページに戻す） */
+  const pdfLinks = useMemo(() => Object.fromEntries(Object.entries(links).filter(([, u]) => pdfs.some((p) => p.url === u))), [links, pdfs]);
+  const messages = useMemo(() => (issue ? buildCircularMessages(issue.title, issueLink, intro, lead, items, notes, pdfLinks) : []), [issue, issueLink, intro, lead, items, notes, pdfLinks]);
   /** 一覧は、載る記事を先に（載る順）、そのあとに載らない記事 */
   const listed = useMemo(() => [...picked, ...articles.filter((a) => !pickedIds.has(a.id))], [picked, articles, pickedIds]);
 
@@ -322,7 +345,7 @@ export const CircularCarousel: React.FC = () => {
             )}
             {issue && issue.status !== 'published' && (
               <span className="mt-1 block font-bold text-amber-700">
-                この号はまだ公開していません。見本は確かめられますが、テストで送っても、カードのリンク先（記事のページ）は開けません。
+                この号はまだ公開していません。見本は確かめられますが、テストで送っても、カードのリンク先（記事のページ）は開けません。リンク先を PDF にしたカードは開けます。
               </span>
             )}
           </label>
@@ -341,7 +364,7 @@ export const CircularCarousel: React.FC = () => {
 
           <div>
             <p className="text-xs font-bold text-slate-600">
-              記事（{articles.length}件のうち {picked.length}件を載せます）
+              記事（{articles.length}件のうち {shown.length}件を載せます）
               <span className="ml-2 font-normal text-slate-500">☆を押すと、いちばん前に出せます</span>
             </p>
             {loading ? (
@@ -351,8 +374,9 @@ export const CircularCarousel: React.FC = () => {
             ) : (
               <ul className="mt-1 divide-y divide-slate-100 border border-slate-200 rounded-lg">
                 {listed.map((a) => {
-                  const on = pickedIds.has(a.id);
-                  const order = on ? picked.findIndex((p) => p.id === a.id) + 1 : null;
+                  const removed = pickedIds.has(a.id) && hidden.includes(a.id);
+                  const on = pickedIds.has(a.id) && !removed;
+                  const order = on ? shown.findIndex((p) => p.id === a.id) + 1 : null;
                   return (
                     <li key={a.id} className={`flex items-center gap-2 px-2 py-2 text-sm ${on ? '' : 'bg-slate-50 text-slate-400'}`}>
                       <button
@@ -367,6 +391,11 @@ export const CircularCarousel: React.FC = () => {
                       <span className="shrink-0 w-6 text-center text-xs font-bold text-emerald-700">{order ?? ''}</span>
                       <span className="shrink-0 text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">重要度 {PRIORITY_LABEL[a.priority] ?? '-'}</span>
                       <span className="min-w-0 flex-1 truncate">{a.title}</span>
+                      {removed && (
+                        <button onClick={() => restoreArticle(a.id)} className="shrink-0 text-[11px] text-blue-600 hover:underline" title="外したカードを、もう一度載せます">
+                          外したカードを戻す
+                        </button>
+                      )}
                       <span className="shrink-0 text-[10px] text-slate-400">{articleImageUrl(a) ? '画像あり' : '文字'}</span>
                     </li>
                   );
@@ -408,9 +437,9 @@ export const CircularCarousel: React.FC = () => {
               <p className="text-xs font-bold text-slate-600">
                 カードの順番と一言（{items.length}枚）
                 <span className="ml-2 font-normal text-slate-500">番号を選ぶと順番が変わります。一言は、絵の下に出る文です（改行できます）</span>
-                {(order.length > 0 || Object.keys(notes).length > 0) && (
-                  <button onClick={() => persist({ order: [], notes: {} })} className="ml-2 font-normal text-blue-600 hover:underline">
-                    自動の順番と一言に戻す
+                {(order.length > 0 || Object.keys(notes).length > 0 || Object.keys(links).length > 0) && (
+                  <button onClick={() => persist({ order: [], notes: {}, links: {} })} className="ml-2 font-normal text-blue-600 hover:underline">
+                    自動の順番・一言・リンク先に戻す
                   </button>
                 )}
               </p>
@@ -449,7 +478,33 @@ export const CircularCarousel: React.FC = () => {
                             戻す
                           </button>
                         )}
+                        <button onClick={() => removeItem(it)} className="shrink-0 text-[11px] text-slate-500 hover:underline" title={it.kind === 'article' ? 'この記事をカードから外します（記事の一覧から戻せます）' : 'この PDF をカードから外します'}>
+                          カードを外す
+                        </button>
                       </div>
+                      {/* 記事のカードのリンク先: 記事のページ（既定）か、この号の PDF。一行だけの記事は、元の PDF を見せたいとき */}
+                      {it.kind === 'article' && pdfs.length > 0 && (
+                        <label className="flex items-center gap-2 text-xs text-slate-600">
+                          <span className="shrink-0">リンク先</span>
+                          <select
+                            value={pdfLinks[key] ?? ''}
+                            onChange={(e) => {
+                              const next = { ...links };
+                              if (e.target.value) next[key] = e.target.value;
+                              else delete next[key];
+                              persist({ links: next });
+                            }}
+                            className="min-w-0 flex-1 border border-slate-300 rounded px-1 py-1 bg-white"
+                          >
+                            <option value="">記事</option>
+                            {pdfs.map((p) => (
+                              <option key={p.url} value={p.url}>
+                                PDF: {p.label}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      )}
                       {/* 改行できる（Enter で改行。LINE のカードでもそのまま改行される） */}
                       <textarea
                         value={notes[key] ?? defaultNoteOf(it)}
@@ -463,7 +518,7 @@ export const CircularCarousel: React.FC = () => {
                   );
                 })}
               </ul>
-              <p className="mt-0.5 text-[11px] text-slate-500">順番と一言は、号ごとにこのブラウザに覚えます。</p>
+              <p className="mt-0.5 text-[11px] text-slate-500">順番・一言・リンク先は、号ごとにこのブラウザに覚えます。</p>
             </div>
           )}
         </div>
@@ -501,7 +556,7 @@ export const CircularCarousel: React.FC = () => {
                           {(notes[itemKey(it)] ?? p.publisher).trim() && <p className="mt-1 text-xs text-slate-600 whitespace-pre-wrap">{(notes[itemKey(it)] ?? p.publisher).trim()}</p>}
                         </div>
                         <div className="px-3 pb-3">
-                          <div className="rounded-lg bg-[#1f8f8f] text-white text-center text-sm font-bold py-2">チラシを見る</div>
+                          <div className="rounded-lg bg-[#1f8f8f] text-white text-center text-sm font-bold py-2">{PDF_BUTTON_LABEL}</div>
                         </div>
                       </div>
                     );
@@ -526,7 +581,7 @@ export const CircularCarousel: React.FC = () => {
                         {img ? note && <p className="mt-1 text-xs text-slate-600 whitespace-pre-wrap">{note}</p> : <p className="text-xs text-slate-600 whitespace-pre-wrap">{note || text}</p>}
                       </div>
                       <div className="px-3 pb-3">
-                        <div className="rounded-lg bg-[#1f8f8f] text-white text-center text-sm font-bold py-2">記事を読む</div>
+                        <div className="rounded-lg bg-[#1f8f8f] text-white text-center text-sm font-bold py-2">{pdfLinks[itemKey(it)] ? PDF_BUTTON_LABEL : ARTICLE_BUTTON_LABEL}</div>
                       </div>
                     </div>
                   );
